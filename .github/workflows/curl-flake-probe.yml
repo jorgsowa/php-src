@@ -63,8 +63,8 @@ jobs:
               for i in $(seq 1 $2); do
                 sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK --no-progress --offline --show-diff $T \
                   > $OUT/$1-$i.log 2>&1 || true
-                fails=$(grep -c 'FAIL.*\[' $OUT/$1-$i.log)
-                selfc=$(grep -c 'CURL_FLAKE_DEBUG SELF-CONNECT' $OUT/$1-$i.log)
+                fails=$(grep -c 'FAIL.*\[' $OUT/$1-$i.log || true)
+                selfc=$(grep -c 'CURL_FLAKE_DEBUG SELF-CONNECT' $OUT/$1-$i.log || true)
                 echo "$1 round $i: failed=$fails self_connects=$selfc" | tee -a $OUT/$1.summary
                 grep -hE 'FAIL.*\[' $OUT/$1-$i.log || true
               done
