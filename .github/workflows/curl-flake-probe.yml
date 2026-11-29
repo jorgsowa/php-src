@@ -43,36 +43,67 @@ jobs:
             cd $GITHUB_WORKSPACE
             export SKIP_IO_CAPTURE_TESTS=1 CI_NO_IPV6=1 STACK_LIMIT_DEFAULTS_CHECK=1 RUN_RESOURCE_HEAVY_TESTS=1
             export CURL_FLAKE_DEBUG=1 TEST_PHP_EXECUTABLE=$PWD/sapi/cli/php
-            PROBE=.github/scripts/curl-flake-probe.php
-            OUT=/tmp/flake; mkdir -p $OUT
+            OUT=/tmp/flake; mkdir -p $OUT/fixed
+            T=ext/curl/tests
+            FILES="$T/server.inc $T/bug79033.phpt $T/curl_getinfo_CURLINFO_HEADER_OUT.phpt"
+            cp $FILES $OUT/fixed/
+
+            use_unfixed() {
+              sed -i '' "s/'127.0.0.1:0'/'localhost:0'/" $T/server.inc
+              sed -i '' 's/^Host: 127.0.0.1:%d$/Host: localhost:%d/' $T/bug79033.phpt $T/curl_getinfo_CURLINFO_HEADER_OUT.phpt
+              grep -n "localhost:0\|127.0.0.1:0" $T/server.inc
+            }
+            use_fixed() {
+              for f in $FILES; do cp $OUT/fixed/$(basename $f) $f; done
+              grep -n "localhost:0\|127.0.0.1:0" $T/server.inc
+            }
+            # rounds <label> <count>: run ext/curl tests, print per-round failures and self-connects
+            rounds() {
+              : > $OUT/$1.summary
+              for i in $(seq 1 $2); do
+                sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK --no-progress --offline --show-diff $T \
+                  > $OUT/$1-$i.log 2>&1 || true
+                fails=$(grep -c 'FAIL.*\[' $OUT/$1-$i.log)
+                selfc=$(grep -c 'CURL_FLAKE_DEBUG SELF-CONNECT' $OUT/$1-$i.log)
+                echo "$1 round $i: failed=$fails self_connects=$selfc" | tee -a $OUT/$1.summary
+                grep -hE 'FAIL.*\[' $OUT/$1-$i.log || true
+              done
+            }
+            total() { awk -F'[= ]' -v k=$2 '{for(i=1;i<=NF;i++) if($i==k) s+=$(i+1)} END{print s+0}' $OUT/$1.summary; }
 
             echo "===== ENVIRONMENT"
-            uname -a; ifconfig lo0 || true; ip6addrctl show || true; cat /etc/hosts
-            sysctl net.inet.ip.portrange.first net.inet.ip.portrange.last net.inet.ip.portrange.randomized \
-              net.inet.tcp.blackhole net.inet6.ip6.v6only net.inet.tcp.drop_synfin kern.ipc.soacceptqueue || true
-            sapi/cli/php -n -r 'echo curl_version()["version"], "\n";'
+            uname -a; sapi/cli/php -n -r 'echo curl_version()["version"], "\n";'
+            sysctl net.inet.ip.portrange.first net.inet.ip.portrange.last
 
-            echo "===== PHASE 1: two probe workers, idle machine, 10 min"
-            sapi/cli/php -n $PROBE 1 $OUT/none 600 > $OUT/p1-w1.log 2>&1 &
-            sapi/cli/php -n $PROBE 2 $OUT/none 600 > $OUT/p1-w2.log 2>&1 &
-            wait
-            cat $OUT/p1-w1.log $OUT/p1-w2.log
+            echo "===== NARROW EPHEMERAL RANGE to 100 ports (self-connect odds ~1/100 per ::1 attempt)"
+            sysctl net.inet.ip.portrange.first=40000 net.inet.ip.portrange.last=40099
 
-            echo "===== PHASE 2: one probe worker alongside the full suite (-j2), as in CI"
-            sapi/cli/php -n $PROBE 3 $OUT/stop 5400 > $OUT/p2-w3.log 2>&1 &
-            sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK,LEAK,XLEAK --no-progress --offline \
-              --show-diff --set-timeout 120 > $OUT/p2-suite.log 2>&1 || true
-            touch $OUT/stop; wait
-            cat $OUT/p2-w3.log
-            grep -E "CURL_FLAKE_DEBUG|FAIL.*\[|Tests failed" $OUT/p2-suite.log || true
+            echo "===== A: probe, both bind modes, 3 min"
+            sapi/cli/php -n .github/scripts/curl-flake-probe.php 1 /nonexistent 180 > $OUT/probe.log 2>&1 || true
+            grep -E "FAILURE|SUMMARY" $OUT/probe.log | head -20
+            sed -n '/SUMMARY/,$p' $OUT/probe.log
 
-            echo "===== PHASE 3: ext/curl + sapi/cli tests, 20 rounds (-j2)"
-            for i in $(seq 1 20); do
-              sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK --no-progress --offline --show-diff \
-                ext/curl/tests sapi/cli/tests > $OUT/p3-$i.log 2>&1 || true
-              echo "round $i: $(grep -c 'FAIL.*\[' $OUT/p3-$i.log) failed"
-              grep -hE "CURL_FLAKE_DEBUG|FAIL.*\[" $OUT/p3-$i.log || true
-            done
+            echo "===== B: ext/curl tests WITHOUT fix, narrow range"
+            use_unfixed
+            rounds unfixed 5
+            echo "===== C: ext/curl tests WITH fix, narrow range"
+            use_fixed
+            rounds fixed-narrow 10
 
-            echo "===== FULL DIFFS OF FAILED TESTS (phase 2 and 3)"
-            grep -hB2 -A40 "CURL_FLAKE_DEBUG" $OUT/p2-suite.log $OUT/p3-*.log || echo "no CURL_FLAKE_DEBUG lines"
+            echo "===== D: ext/curl tests WITH fix, default range"
+            sysctl net.inet.ip.portrange.first=10000 net.inet.ip.portrange.last=65535
+            rounds fixed-default 10
+
+            echo "===== SELF-CONNECT diffs from the unfixed rounds (first 3)"
+            grep -h -B3 -A3 'CURL_FLAKE_DEBUG SELF-CONNECT' $OUT/unfixed-*.log | head -60 || true
+
+            echo "===== VERDICT"
+            uf=$(total unfixed failed); us=$(total unfixed self_connects)
+            fnf=$(total fixed-narrow failed); fns=$(total fixed-narrow self_connects)
+            fdf=$(total fixed-default failed); fds=$(total fixed-default self_connects)
+            echo "unfixed (narrow, 5 rounds):        failed=$uf self_connects=$us"
+            echo "fixed   (narrow, 10 rounds):       failed=$fnf self_connects=$fns"
+            echo "fixed   (default, 10 rounds):      failed=$fdf self_connects=$fds"
+            if [ "$us" -eq 0 ]; then echo "INCONCLUSIVE: no self-connect reproduced without the fix"; exit 1; fi
+            if [ "$fnf" -ne 0 ] || [ "$fdf" -ne 0 ] || [ "$fns" -ne 0 ] || [ "$fds" -ne 0 ]; then echo "FIX NOT VERIFIED"; exit 1; fi
+            echo "FIX VERIFIED"

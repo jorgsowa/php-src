@@ -2475,8 +2475,10 @@ PHP_FUNCTION(curl_exec)
 			curl_easy_getinfo(ch->cp, CURLINFO_PRIMARY_IP, &ip);
 			curl_easy_getinfo(ch->cp, CURLINFO_PRIMARY_PORT, &port);
 			curl_easy_getinfo(ch->cp, CURLINFO_LOCAL_PORT, &local_port);
-			fprintf(stderr, "CURL_FLAKE_DEBUG errno=%d (%s) msg=\"%s\" primary=%s:%ld local_port=%ld\n",
-				(int) error, curl_easy_strerror(error), ch->err.str, ip ? ip : "", port, local_port);
+			if (port > 0 && port == local_port) {
+				fprintf(stderr, "CURL_FLAKE_DEBUG SELF-CONNECT errno=%d (%s) msg=\"%s\" primary=%s:%ld local_port=%ld\n",
+					(int) error, curl_easy_strerror(error), ch->err.str, ip ? ip : "", port, local_port);
+			}
 		}
 		smart_str_free(&ch->handlers.write->buf);
 		RETURN_FALSE;
