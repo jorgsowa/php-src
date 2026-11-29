@@ -1,0 +1,78 @@
+name: curl flake probe (FreeBSD)
+on:
+  push:
+    branches:
+      - curl-flake-probe
+  workflow_dispatch: ~
+permissions:
+  contents: read
+jobs:
+  FREEBSD:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.4'
+          usesh: true
+          copyback: false
+          disable-cache: true
+          prepare: |
+            cd $GITHUB_WORKSPACE
+            kldload accf_http
+            pkg install -y autoconf bison gmake re2c icu libiconv png freetype2 enchant2 bzip2 t1lib gmp \
+              libsodium libzip libxml2 libxslt openssl oniguruma pkgconf webp libavif sqlite3 curl gcc
+            ./buildconf -f
+            CC=clang CXX=clang++ ./configure \
+              --prefix=/usr/local --enable-debug --enable-option-checking=fatal --enable-fpm \
+              --with-pdo-sqlite --without-pear --with-bz2 --with-avif --with-jpeg --with-webp --with-freetype \
+              --enable-gd --enable-exif --with-zip --with-zlib --enable-soap --enable-xmlreader --with-xsl \
+              --with-libxml --enable-shmop --enable-pcntl --enable-mbstring --with-curl --enable-sockets \
+              --with-openssl --with-iconv=/usr/local --enable-bcmath --enable-calendar --enable-ftp --with-ffi \
+              --enable-zend-test --enable-dl-test=shared --enable-intl --with-mhash --with-sodium --enable-werror \
+              --with-config-file-path=/etc --with-config-file-scan-dir=/etc/php.d
+            gmake -j2
+            mkdir /etc/php.d
+            gmake install > /dev/null
+            echo opcache.enable_cli=1 > /etc/php.d/opcache.ini
+            echo opcache.protect_memory=1 >> /etc/php.d/opcache.ini
+            echo opcache.preload_user=root >> /etc/php.d/opcache.ini
+          run: |
+            cd $GITHUB_WORKSPACE
+            export SKIP_IO_CAPTURE_TESTS=1 CI_NO_IPV6=1 STACK_LIMIT_DEFAULTS_CHECK=1 RUN_RESOURCE_HEAVY_TESTS=1
+            export CURL_FLAKE_DEBUG=1 TEST_PHP_EXECUTABLE=$PWD/sapi/cli/php
+            PROBE=.github/scripts/curl-flake-probe.php
+            OUT=/tmp/flake; mkdir -p $OUT
+
+            echo "===== ENVIRONMENT"
+            uname -a; ifconfig lo0 || true; ip6addrctl show || true; cat /etc/hosts
+            sysctl net.inet.ip.portrange.first net.inet.ip.portrange.last net.inet.ip.portrange.randomized \
+              net.inet.tcp.blackhole net.inet6.ip6.v6only net.inet.tcp.drop_synfin kern.ipc.soacceptqueue || true
+            sapi/cli/php -n -r 'echo curl_version()["version"], "\n";'
+
+            echo "===== PHASE 1: two probe workers, idle machine, 10 min"
+            sapi/cli/php -n $PROBE 1 $OUT/none 600 > $OUT/p1-w1.log 2>&1 &
+            sapi/cli/php -n $PROBE 2 $OUT/none 600 > $OUT/p1-w2.log 2>&1 &
+            wait
+            cat $OUT/p1-w1.log $OUT/p1-w2.log
+
+            echo "===== PHASE 2: one probe worker alongside the full suite (-j2), as in CI"
+            sapi/cli/php -n $PROBE 3 $OUT/stop 5400 > $OUT/p2-w3.log 2>&1 &
+            sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK,LEAK,XLEAK --no-progress --offline \
+              --show-diff --set-timeout 120 > $OUT/p2-suite.log 2>&1 || true
+            touch $OUT/stop; wait
+            cat $OUT/p2-w3.log
+            grep -E "CURL_FLAKE_DEBUG|FAIL.*\[|Tests failed" $OUT/p2-suite.log || true
+
+            echo "===== PHASE 3: ext/curl + sapi/cli tests, 20 rounds (-j2)"
+            for i in $(seq 1 20); do
+              sapi/cli/php run-tests.php -P -q -j2 -g FAIL,BORK --no-progress --offline --show-diff \
+                ext/curl/tests sapi/cli/tests > $OUT/p3-$i.log 2>&1 || true
+              echo "round $i: $(grep -c 'FAIL.*\[' $OUT/p3-$i.log) failed"
+              grep -hE "CURL_FLAKE_DEBUG|FAIL.*\[" $OUT/p3-$i.log || true
+            done
+
+            echo "===== FULL DIFFS OF FAILED TESTS (phase 2 and 3)"
+            grep -hB2 -A40 "CURL_FLAKE_DEBUG" $OUT/p2-suite.log $OUT/p3-*.log || echo "no CURL_FLAKE_DEBUG lines"
