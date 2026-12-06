@@ -46,9 +46,9 @@ bc_num bc_long2num(zend_long lval)
 	}
 
 	num = bc_new_num_nonzeroed(len, 0);
-	char *ptr = num->n_value + len - 1;
+	char *ptr = num->n_value + len;
 	for (; len > 0; len--) {
-		*ptr-- = lval % BASE;
+		*--ptr = lval % BASE;
 		lval /= BASE;
 	}
 	num->n_sign = negative ? MINUS : PLUS;

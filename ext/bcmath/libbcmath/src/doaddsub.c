@@ -53,21 +53,21 @@ bc_num _bc_do_add(bc_num n1, bc_num n2)
 	/* Prepare sum. */
 	sum = bc_new_num_nonzeroed(sum_len, sum_scale);
 
-	/* Start with the fraction part.  Initialize the pointers. */
-	const char *n1ptr = (char *) (n1->n_value + n1->n_len + n1->n_scale - 1);
-	const char *n2ptr = (char *) (n2->n_value + n2->n_len + n2->n_scale - 1);
-	sumptr = (char *) (sum->n_value + sum_scale + sum_len - 1);
+	/* Start with the fraction part.  Pointers start one past the last digit and are pre-decremented. */
+	const char *n1ptr = (char *) (n1->n_value + n1->n_len + n1->n_scale);
+	const char *n2ptr = (char *) (n2->n_value + n2->n_len + n2->n_scale);
+	sumptr = (char *) (sum->n_value + sum_scale + sum_len);
 
 	/* Add the fraction part.  First copy the longer fraction.*/
 	if (n1->n_scale != min_scale) {
 		/* n1 has the longer scale */
 		for (count = n1->n_scale - min_scale; count > 0; count--) {
-			*sumptr-- = *n1ptr--;
+			*--sumptr = *--n1ptr;
 		}
 	} else {
 		/* n2 has the longer scale */
 		for (count = n2->n_scale - min_scale; count > 0; count--) {
-			*sumptr-- = *n2ptr--;
+			*--sumptr = *--n2ptr;
 		}
 	}
 
@@ -75,9 +75,6 @@ bc_num _bc_do_add(bc_num n1, bc_num n2)
 	count = 0;
 	/* Uses SIMD to perform calculations at high speed. */
 	if (min_bytes >= sizeof(BC_VECTOR)) {
-		sumptr++;
-		n1ptr++;
-		n2ptr++;
 		while (count + sizeof(BC_VECTOR) <= min_bytes) {
 			sumptr -= sizeof(BC_VECTOR);
 			n1ptr -= sizeof(BC_VECTOR);
@@ -123,20 +120,17 @@ bc_num _bc_do_add(bc_num n1, bc_num n2)
 
 			count += sizeof(BC_VECTOR);
 		}
-		sumptr--;
-		n1ptr--;
-		n2ptr--;
 	}
 
 	for (; count < min_bytes; count++) {
-		*sumptr = *n1ptr-- + *n2ptr-- + carry;
+		--sumptr;
+		*sumptr = *--n1ptr + *--n2ptr + carry;
 		if (*sumptr >= BASE) {
 			*sumptr -= BASE;
 			carry = 1;
 		} else {
 			carry = 0;
 		}
-		sumptr--;
 	}
 
 	/* Now add carry the longer integer part. */
@@ -145,19 +139,19 @@ bc_num _bc_do_add(bc_num n1, bc_num n2)
 			n1ptr = n2ptr;
 		}
 		for (count = sum_len - min_len; count > 1; count--) {
-			*sumptr = *n1ptr-- + carry;
+			--sumptr;
+			*sumptr = *--n1ptr + carry;
 			if (*sumptr >= BASE) {
 				*sumptr -= BASE;
 				carry = 1;
 			} else {
 				carry = 0;
 			}
-			sumptr--;
 		}
 	}
 
 	/* Set final carry. */
-	*sumptr = carry;
+	*--sumptr = carry;
 
 	/* Adjust sum and return. */
 	_bc_rm_leading_zeros(sum);
@@ -187,28 +181,28 @@ bc_num _bc_do_sub(bc_num n1, bc_num n2)
 	/* Allocate temporary storage. */
 	diff = bc_new_num_nonzeroed(diff_len, diff_scale);
 
-	/* Initialize the subtract. */
-	const char *n1ptr = (char *) (n1->n_value + n1->n_len + n1->n_scale - 1);
-	const char *n2ptr = (char *) (n2->n_value + n2->n_len + n2->n_scale - 1);
-	diffptr = (char *) (diff->n_value + diff_len + diff_scale - 1);
+	/* Initialize the subtract.  Pointers start one past the last digit and are pre-decremented. */
+	const char *n1ptr = (char *) (n1->n_value + n1->n_len + n1->n_scale);
+	const char *n2ptr = (char *) (n2->n_value + n2->n_len + n2->n_scale);
+	diffptr = (char *) (diff->n_value + diff_len + diff_scale);
 
 	/* Take care of the longer scaled number. */
 	if (n1->n_scale != min_scale) {
 		/* n1 has the longer scale */
 		for (count = n1->n_scale - min_scale; count > 0; count--) {
-			*diffptr-- = *n1ptr--;
+			*--diffptr = *--n1ptr;
 		}
 	} else {
 		/* n2 has the longer scale */
 		for (count = n2->n_scale - min_scale; count > 0; count--) {
-			val = -*n2ptr-- - borrow;
+			val = -*--n2ptr - borrow;
 			if (val < 0) {
 				val += BASE;
 				borrow = 1;
 			} else {
 				borrow = 0;
 			}
-			*diffptr-- = val;
+			*--diffptr = val;
 		}
 	}
 
@@ -216,9 +210,6 @@ bc_num _bc_do_sub(bc_num n1, bc_num n2)
 	count = 0;
 	/* Uses SIMD to perform calculations at high speed. */
 	if (min_bytes >= sizeof(BC_VECTOR)) {
-		diffptr++;
-		n1ptr++;
-		n2ptr++;
 		while (count + sizeof(BC_VECTOR) <= min_bytes) {
 			diffptr -= sizeof(BC_VECTOR);
 			n1ptr -= sizeof(BC_VECTOR);
@@ -259,34 +250,31 @@ bc_num _bc_do_sub(bc_num n1, bc_num n2)
 			borrow = tmp_borrow;
 			count += sizeof(BC_VECTOR);
 		}
-		diffptr--;
-		n1ptr--;
-		n2ptr--;
 	}
 
 	/* Calculate the remaining bytes that are less than the size of BC_VECTOR using a normal loop. */
 	for (; count < min_bytes; count++) {
-		val = *n1ptr-- - *n2ptr-- - borrow;
+		val = *--n1ptr - *--n2ptr - borrow;
 		if (val < 0) {
 			val += BASE;
 			borrow = 1;
 		} else {
 			borrow = 0;
 		}
-		*diffptr-- = val;
+		*--diffptr = val;
 	}
 
 	/* If n1 has more digits than n2, we now do that subtract. */
 	if (diff_len != min_len) {
 		for (count = diff_len - min_len; count > 0; count--) {
-			val = *n1ptr-- - borrow;
+			val = *--n1ptr - borrow;
 			if (val < 0) {
 				val += BASE;
 				borrow = 1;
 			} else {
 				borrow = 0;
 			}
-			*diffptr-- = val;
+			*--diffptr = val;
 		}
 	}
 

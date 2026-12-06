@@ -28,16 +28,15 @@ BC_VECTOR bc_parse_chunk_chars(const char *str);
 static inline BC_VECTOR bc_partial_convert_to_vector(const char *n, size_t len)
 {
 	if (len == BC_VECTOR_SIZE) {
-		return bc_parse_chunk_chars(n - BC_VECTOR_SIZE + 1);
+		return bc_parse_chunk_chars(n - (BC_VECTOR_SIZE - 1));
 	}
 
 	BC_VECTOR num = 0;
 	BC_VECTOR digit_base_value = 1;
 
 	for (size_t i = 0; i < len; i++) {
-		num += *n * digit_base_value;
+		num += *(n - i) * digit_base_value;
 		digit_base_value *= BASE;
-		n--;
 	}
 
 	return num;
@@ -45,13 +44,10 @@ static inline BC_VECTOR bc_partial_convert_to_vector(const char *n, size_t len)
 
 static inline void bc_convert_to_vector(BC_VECTOR *n_vector, const char *nend, size_t nlen)
 {
-	size_t i = 0;
-	while (nlen > 0) {
+	for (size_t i = 0; nlen > 0; i++) {
 		size_t len = MIN(BC_VECTOR_SIZE, nlen);
-		n_vector[i] = bc_partial_convert_to_vector(nend, len);
-		nend -= len;
+		n_vector[i] = bc_partial_convert_to_vector(nend - i * BC_VECTOR_SIZE, len);
 		nlen -= len;
-		i++;
 	}
 }
 
@@ -68,12 +64,15 @@ static inline void bc_convert_to_vector_with_zero_pad(BC_VECTOR *n_vector, const
 		BC_VECTOR digit_base_value = BC_POW_10_LUT[zeros];
 		size_t len_to_write = MIN(BC_VECTOR_SIZE - zeros, nlen);
 		for (size_t i = 0; i < len_to_write; i++) {
-			*n_vector += *nend * digit_base_value;
+			*n_vector += *(nend - i) * digit_base_value;
 			digit_base_value *= BASE;
-			nend--;
 		}
 		n_vector++;
 		nlen -= len_to_write;
+		if (nlen == 0) {
+			return;
+		}
+		nend -= len_to_write;
 	}
 
 	if (nlen == 0) {

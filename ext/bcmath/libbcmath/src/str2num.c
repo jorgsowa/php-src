@@ -79,7 +79,7 @@ static inline const char *bc_skip_zero_reverse(const char *scanner, const char *
 	/* Check in bulk */
 #ifdef XSSE2
 	const __m128i c_zero_repeat = _mm_set1_epi8('0');
-	while (scanner - sizeof(__m128i) >= stop) {
+	while ((size_t) (scanner - stop) >= sizeof(__m128i)) {
 		scanner -= sizeof(__m128i);
 		__m128i bytes = _mm_loadu_si128((const __m128i *) scanner);
 		/* Checks if all numeric strings are equal to '0'. */
@@ -96,7 +96,7 @@ static inline const char *bc_skip_zero_reverse(const char *scanner, const char *
 #endif
 
 	/* Exclude trailing zeros. */
-	while (scanner - 1 >= stop && scanner[-1] == '0') {
+	while (scanner > stop && scanner[-1] == '0') {
 		scanner--;
 	}
 
