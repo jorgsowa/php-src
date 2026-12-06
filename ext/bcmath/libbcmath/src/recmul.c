@@ -64,10 +64,10 @@ static inline void bc_fast_mul(bc_num n1, size_t n1len, bc_num n2, size_t n2len,
 	size_t prodlen = n1len + n2len;
 	*prod = bc_new_num_nonzeroed(prodlen, 0);
 	char *pptr = (*prod)->n_value;
-	char *pend = pptr + prodlen - 1;
+	char *pend = pptr + prodlen;
 
-	while (pend >= pptr) {
-		*pend-- = prod_vector % BASE;
+	while (pend > pptr) {
+		*--pend = prod_vector % BASE;
 		prod_vector /= BASE;
 	}
 }

@@ -103,8 +103,9 @@ static inline void bc_convert_vector_to_char(const BC_VECTOR *vector, char *nptr
 	 * Also need to fill it to the end with zeros, so loop until the end of the string.
 	 */
 	BC_VECTOR last = vector[i];
-	while (nend >= nptr) {
-		*nend-- = last % BASE;
+	nend++;
+	while (nend > nptr) {
+		*--nend = last % BASE;
 		last /= BASE;
 	}
 }

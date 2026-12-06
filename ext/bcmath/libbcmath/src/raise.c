@@ -88,10 +88,10 @@ static inline bc_num bc_fast_raise(
 
 	bc_num power = bc_new_num_nonzeroed(power_len, power_scale);
 	char *pptr = power->n_value;
-	char *pend = pptr + power_full_len - 1;
+	char *pend = pptr + power_full_len;
 
-	while (pend >= pptr) {
-		*pend-- = power_vector % BASE;
+	while (pend > pptr) {
+		*--pend = power_vector % BASE;
 		power_vector /= BASE;
 	}
 	return power;
