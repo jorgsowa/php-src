@@ -10539,10 +10539,12 @@ static int zend_jit_do_fcall(zend_jit_ctx *jit, const zend_op *opline, const zen
 
 			// JIT: zval *var = EX_VAR_NUM(num_args);
 			if (sizeof(void*) == 8) {
-				num_args = ir_ZEXT_A(num_args);
+				num_args = ir_ZEXT_L(num_args);
+			} else {
+				num_args = ir_BITCAST_L(num_args);
 			}
 			ir_ref var_ref = ir_ADD_OFFSET(
-				ir_ADD_A(jit_FP(jit), ir_MUL_A(num_args, ir_CONST_ADDR(sizeof(zval)))),
+				ir_ADD_A(jit_FP(jit), ir_MUL_L(num_args, ir_CONST_LONG(sizeof(zval)))),
 				(ZEND_CALL_FRAME_SLOT * sizeof(zval)) + offsetof(zval, u1.type_info));
 
 			ir_ref loop = ir_LOOP_BEGIN(ir_END());
@@ -12986,12 +12988,12 @@ static int zend_jit_fetch_dim_read(zend_jit_ctx       *jit,
 				ir_ref ref = ir_LOAD_A(
 					ir_ADD_A(
 						ir_CONST_ADDR(zend_one_char_string),
-						ir_MUL_A(
-							ir_ZEXT_A(
+						ir_MUL_L(
+							ir_ZEXT_L(
 								ir_LOAD_U8(
 									ir_ADD_A(ir_ADD_OFFSET(str_ref, offsetof(zend_string, val)),
 										ir_BITCAST_A(real_offset_ref)))),
-							ir_CONST_ADDR(sizeof(zend_string*)))));
+							ir_CONST_LONG(sizeof(zend_string*)))));
 				ir_ref fast_path = ir_END();
 
 				ir_IF_FALSE_cold(if_in_range);
@@ -14139,12 +14141,12 @@ static int zend_jit_fe_fetch(zend_jit_ctx *jit, const zend_op *opline, uint32_t 
 
 		// JIT: p = fe_ht->arData + pos;
 		if (sizeof(void*) == 8) {
-			ref = ir_ZEXT_A(hash_pos_ref);
+			ref = ir_ZEXT_L(hash_pos_ref);
 		} else {
-			ref = ir_BITCAST_A(hash_pos_ref);
+			ref = ir_BITCAST_L(hash_pos_ref);
 		}
 		hash_p_ref = ir_ADD_A(
-			ir_MUL_A(ref, ir_CONST_ADDR(sizeof(Bucket))),
+			ir_MUL_L(ref, ir_CONST_LONG(sizeof(Bucket))),
 			ir_LOAD_A(ir_ADD_OFFSET(ht_ref, offsetof(zend_array, arData))));
 
 		loop_ref = ir_LOOP_BEGIN(ir_END());
@@ -14202,12 +14204,12 @@ static int zend_jit_fe_fetch(zend_jit_ctx *jit, const zend_op *opline, uint32_t 
 
 		// JIT: p = fe_ht->arPacked + pos;
 		if (sizeof(void*) == 8) {
-			ref = ir_ZEXT_A(packed_pos_ref);
+			ref = ir_ZEXT_L(packed_pos_ref);
 		} else {
-			ref = ir_BITCAST_A(packed_pos_ref);
+			ref = ir_BITCAST_L(packed_pos_ref);
 		}
 		packed_p_ref = ir_ADD_A(
-			ir_MUL_A(ref, ir_CONST_ADDR(sizeof(zval))),
+			ir_MUL_L(ref, ir_CONST_LONG(sizeof(zval))),
 			ir_LOAD_A(ir_ADD_OFFSET(ht_ref, offsetof(zend_array, arPacked))));
 
 		loop_ref = ir_LOOP_BEGIN(ir_END());
