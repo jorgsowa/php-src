@@ -319,6 +319,8 @@ PHP 8.7 UPGRADE NOTES
 - Intl:
   . Normalizer::normalize() and Normalizer::isNormalized() return directly for
     ASCII input, in every form but Normalizer::NFKC_CF.
+  . Normalizer::isNormalized() checks UTF-8 input without converting it to
+    UTF-16 when built against ICU 69 or later.
   . Improved performance of Collator::sort() and Collator::asort() with
     Collator::SORT_REGULAR when comparing non-numeric strings.
   . Improved performance of the Locale getters (Locale::getPrimaryLanguage(),

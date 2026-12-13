@@ -49,7 +49,7 @@ static const icu::Normalizer2 *intl_get_normalizer(zend_long form, UErrorCode *e
 	return NULL;
 }/*}}}*/
 
-static bool intl_normalizer_is_ascii(const char *str, size_t len)
+static size_t intl_ascii_prefix_len(const char *str, size_t len)
 {
 	const unsigned char *p = (const unsigned char *) str;
 	const unsigned char *end = p + len;
@@ -58,16 +58,19 @@ static bool intl_normalizer_is_ascii(const char *str, size_t len)
 		uint64_t chunk;
 		memcpy(&chunk, p, sizeof(chunk));
 		if (chunk & UINT64_C(0x8080808080808080)) {
-			return false;
+			break;
 		}
 		p += sizeof(chunk);
 	}
-	while (p < end) {
-		if (*p++ & 0x80) {
-			return false;
-		}
+	while (p < end && !(*p & 0x80)) {
+		p++;
 	}
-	return true;
+	return p - (const unsigned char *) str;
+}
+
+static bool intl_normalizer_is_ascii(const char *str, size_t len)
+{
+	return intl_ascii_prefix_len(str, len) == len;
 }
 
 static int32_t intl_normalize(zend_long form, const UChar *src, int32_t src_len, UChar *dst, int32_t dst_len, UErrorCode *err)
@@ -94,6 +97,29 @@ static UBool intl_is_normalized(zend_long form, const UChar *uinput, int32_t uin
 
 	return norm->isNormalized(icu::UnicodeString(false, uinput, uinput_len), *err);
 }/*}}}*/
+
+#if U_ICU_VERSION_MAJOR_NUM >= 69
+/* ICU's UTF-8 normalization does not reject ill-formed input, so validate as the UTF-16 conversion would. */
+static bool intl_is_valid_utf8(const char *str, int32_t len)
+{
+	UErrorCode status = U_ZERO_ERROR;
+	int32_t utf16_len;
+
+	u_strFromUTF8(NULL, 0, &utf16_len, str, len, &status);
+	return status == U_BUFFER_OVERFLOW_ERROR || U_SUCCESS(status);
+}
+
+static UBool intl_is_normalized_utf8(zend_long form, const char *input, int32_t input_len, UErrorCode *err)
+{
+	const icu::Normalizer2 *norm = intl_get_normalizer(form, err);
+
+	if (UNEXPECTED(U_FAILURE(*err))) {
+		return false;
+	}
+
+	return norm->isNormalizedUTF8(icu::StringPiece(input, input_len), *err);
+}
+#endif
 
 /* {{{ Normalize a string. */
 PHP_INTL_FUNCTION_WITH_ERROR_RESET(normalizer_normalize)
@@ -269,9 +295,23 @@ PHP_INTL_FUNCTION_WITH_ERROR_RESET(normalizer_is_normalized)
 	}
 
 
-	if (form != NORMALIZER_FORM_KC_CF && input_len <= INT32_MAX && intl_normalizer_is_ascii(input, input_len)) {
+	size_t ascii_len = input_len <= INT32_MAX ? intl_ascii_prefix_len(input, input_len) : 0;
+
+	if (ascii_len == input_len && form != NORMALIZER_FORM_KC_CF) {
 		RETURN_TRUE;
 	}
+
+#if U_ICU_VERSION_MAJOR_NUM >= 69
+	/* Invalid UTF-8 falls through to the conversion below, which reports it. */
+	if (input_len <= INT32_MAX && intl_is_valid_utf8(input + ascii_len, (int32_t) (input_len - ascii_len))) {
+		uret = intl_is_normalized_utf8(form, input, (int32_t) input_len, &status);
+		if (UNEXPECTED(U_FAILURE(status))) {
+			intl_error_set_custom_msg(NULL, "Error testing if string is the given normalization form.");
+			RETURN_FALSE;
+		}
+		RETURN_BOOL(uret);
+	}
+#endif
 
 	/*
 	 * Test normalization of string (converting it to UTF-16 first).
