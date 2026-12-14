@@ -4760,7 +4760,7 @@ static int zend_jit_inc_dec(zend_jit_ctx *jit, const zend_op *opline, uint32_t o
 {
 	ir_ref if_long = IR_UNUSED;
 	ir_ref op1_lval_ref = IR_UNUSED;
-	ir_ref ref;
+	ir_ref ref, overflow = IR_UNUSED;
 	ir_op op;
 
 	if (op1_info & ((MAY_BE_UNDEF|MAY_BE_ANY)-MAY_BE_LONG)) {
@@ -4789,6 +4789,9 @@ static int zend_jit_inc_dec(zend_jit_ctx *jit, const zend_op *opline, uint32_t o
 		op1_lval_ref = jit_Z_LVAL(jit, op1_addr);
 	}
 	ref = ir_BINARY_OP_L(op, op1_lval_ref, ir_CONST_LONG(1));
+	if (may_overflow) {
+		overflow = ir_OVERFLOW(ref);
+	}
 	if (op1_def_info & MAY_BE_LONG) {
 		jit_set_Z_LVAL(jit, op1_def_addr, ref);
 	}
@@ -4830,7 +4833,7 @@ static int zend_jit_inc_dec(zend_jit_ctx *jit, const zend_op *opline, uint32_t o
 		if (!exit_addr) {
 			return 0;
 		}
-		ir_GUARD_NOT(ir_OVERFLOW(ref), ir_CONST_ADDR(exit_addr));
+		ir_GUARD_NOT(overflow, ir_CONST_ADDR(exit_addr));
 
 		if ((opline->opcode == ZEND_PRE_INC || opline->opcode == ZEND_PRE_DEC) &&
 		    opline->result_type != IS_UNUSED) {
@@ -4874,14 +4877,14 @@ static int zend_jit_inc_dec(zend_jit_ctx *jit, const zend_op *opline, uint32_t o
 			if (!exit_addr) {
 				return 0;
 			}
-			ir_GUARD(ir_OVERFLOW(ref), ir_CONST_ADDR(exit_addr));
+			ir_GUARD(overflow, ir_CONST_ADDR(exit_addr));
 
 			if (opline->result_type != IS_UNUSED) {
 				SET_STACK_INFO(stack, EX_VAR_TO_NUM(opline->result.var), old_res_info);
 			}
 			SET_STACK_INFO(stack, EX_VAR_TO_NUM(opline->op1.var), old_op1_info);
 		} else {
-			if_overflow = ir_IF(ir_OVERFLOW(ref));
+			if_overflow = ir_IF(overflow);
 			ir_IF_FALSE(if_overflow);
 			if ((opline->opcode == ZEND_PRE_INC || opline->opcode == ZEND_PRE_DEC) &&
 			    opline->result_type != IS_UNUSED) {
@@ -5110,6 +5113,8 @@ static int zend_jit_math_long_long(zend_jit_ctx   *jit,
 	ref = ir_BINARY_OP_L(op, op1, op2);
 
 	if (may_overflow) {
+		ir_ref overflow = ir_OVERFLOW(ref);
+
 		if (res_info & MAY_BE_GUARD) {
 			if ((res_info & MAY_BE_ANY) == MAY_BE_LONG) {
 				zend_jit_trace_stack *stack = JIT_G(current_frame)->stack;
@@ -5139,7 +5144,7 @@ static int zend_jit_math_long_long(zend_jit_ctx   *jit,
 				if (!exit_addr) {
 					return 0;
 				}
-				ir_GUARD_NOT(ir_OVERFLOW(ref), ir_CONST_ADDR(exit_addr));
+				ir_GUARD_NOT(overflow, ir_CONST_ADDR(exit_addr));
 				may_overflow = 0;
 			} else if ((res_info & MAY_BE_ANY) == MAY_BE_DOUBLE) {
 				int32_t exit_point = zend_jit_trace_get_exit_point(opline, 0);
@@ -5148,12 +5153,12 @@ static int zend_jit_math_long_long(zend_jit_ctx   *jit,
 				if (!exit_addr) {
 					return 0;
 				}
-				ir_GUARD(ir_OVERFLOW(ref), ir_CONST_ADDR(exit_addr));
+				ir_GUARD(overflow, ir_CONST_ADDR(exit_addr));
 			} else {
 				ZEND_UNREACHABLE();
 			}
 		} else {
-			if_overflow = ir_IF(ir_OVERFLOW(ref));
+			if_overflow = ir_IF(overflow);
 			ir_IF_FALSE(if_overflow);
 		}
 	}
@@ -16214,7 +16219,7 @@ static int zend_jit_incdec_obj(zend_jit_ctx         *jit,
 		}
 
 		if (var_info & MAY_BE_LONG) {
-			ir_ref addr, ref;
+			ir_ref addr, ref, overflow;
 
 			if (var_info & (MAY_BE_ANY - MAY_BE_LONG)) {
 				if_long = jit_if_Z_TYPE(jit, var_addr, IS_LONG);
@@ -16235,8 +16240,9 @@ static int zend_jit_incdec_obj(zend_jit_ctx         *jit,
 				ref = ir_SUB_OV_L(ref, ir_CONST_LONG(1));
 			}
 
+			overflow = ir_OVERFLOW(ref);
 			ir_STORE(addr, ref);
-			if_overflow = ir_IF(ir_OVERFLOW(ref));
+			if_overflow = ir_IF(overflow);
 			ir_IF_FALSE(if_overflow);
 
 			if (opline->opcode == ZEND_PRE_INC_OBJ || opline->opcode == ZEND_PRE_DEC_OBJ) {
