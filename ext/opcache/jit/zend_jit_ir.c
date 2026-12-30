@@ -527,6 +527,11 @@ static ir_ref jit_TLS_ADDR(zend_jit_ctx *jit, size_t offset)
 		return ir_TLS_ADDR(-1, tsrm_ls_cache_tcb_offset + offset);
 	}
 
+	if (tsrm_tls_index != -1) {
+		/* Fold the variable offset into the field access. */
+		offset += tsrm_tls_offset;
+	}
+
 	if (jit->tls) {
 		/* Reuse the TLS lookup within a basic block. */
 		ir_insn *insn;
@@ -561,9 +566,9 @@ static ir_ref jit_TLS_ADDR(zend_jit_ctx *jit, size_t offset)
 		ir_ref tls_array = ir_TLS(-1, offset);
 
 		ir_ref index = ir_LOAD_A(ir_CONST_ADDR(&tsrm_tls_index));
-		jit->tls = ir_ADD_OFFSET(ir_LOAD_A(ir_ADD_A(tls_array, index)), tsrm_tls_offset);
+		jit->tls = ir_LOAD_A(ir_ADD_A(tls_array, index));
 # else
-		jit->tls = ir_TLS_ADDR(tsrm_tls_index, tsrm_tls_offset);
+		jit->tls = ir_TLS_ADDR(tsrm_tls_index, 0);
 # endif
 	} else {
 		jit->tls = ir_CALL(IR_ADDR, ir_CONST_FC_FUNC(zend_jit_get_tsrm_ls_cache));
