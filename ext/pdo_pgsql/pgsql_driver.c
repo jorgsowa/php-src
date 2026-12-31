@@ -1556,6 +1556,7 @@ static int pdo_pgsql_handle_factory(pdo_dbh_t *dbh, zval *driver_options) /* {{{
 	if (dbh->is_persistent) {
 		H->prepared_stmts = (HashTable *) pemalloc(sizeof(HashTable), 1);
 		zend_hash_init(H->prepared_stmts, 0, NULL, NULL, 1);
+		GC_MAKE_PERSISTENT_LOCAL(H->prepared_stmts);
 	}
 
 	if (tmp_user) {
